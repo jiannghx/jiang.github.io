@@ -1,0 +1,466 @@
+<!DOCTYPE html><html lang="zh-CN" data-theme="light"><head><meta charset="UTF-8"><meta http-equiv="X-UA-Compatible" content="IE=edge"><meta name="viewport" content="width=device-width, initial-scale=1.0,viewport-fit=cover"><title>服务端渲染原理 | 姜姜姜姜的博客</title><meta name="author" content="姜姜姜姜"><meta name="copyright" content="姜姜姜姜"><meta name="format-detection" content="telephone=no"><meta name="theme-color" content="#ffffff"><meta name="description" content="服务器端渲染和客户端渲染效果对比为了更好的对比服务器端渲染和客户端渲染，开启低速模拟，来检验SSR对首屏加载速度的作用。 ❗️以下示例均已关闭缓存，开启慢速3G模拟环境。  服务器端渲染结果 服务器端渲染网络不佳的情况下，仍然能保证进入页面就可以获取首页的文章数据，用户体验较好。 20250820163813_rec_.mp4 客户端渲染结果 客户端渲染网络不佳的情况下，会有长达半分钟的首页白屏，">
+<meta property="og:type" content="article">
+<meta property="og:title" content="服务端渲染原理">
+<meta property="og:url" content="http://example.com/2023/10/01/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%B8%B2%E6%9F%93%E5%8E%9F%E7%90%86/index.html">
+<meta property="og:site_name" content="姜姜姜姜的博客">
+<meta property="og:description" content="服务器端渲染和客户端渲染效果对比为了更好的对比服务器端渲染和客户端渲染，开启低速模拟，来检验SSR对首屏加载速度的作用。 ❗️以下示例均已关闭缓存，开启慢速3G模拟环境。  服务器端渲染结果 服务器端渲染网络不佳的情况下，仍然能保证进入页面就可以获取首页的文章数据，用户体验较好。 20250820163813_rec_.mp4 客户端渲染结果 客户端渲染网络不佳的情况下，会有长达半分钟的首页白屏，">
+<meta property="og:locale" content="zh_CN">
+<meta property="og:image" content="http://example.com/img/butterfly-icon.png">
+<meta property="article:published_time" content="2023-10-01T04:00:00.000Z">
+<meta property="article:modified_time" content="2025-10-02T07:36:15.631Z">
+<meta property="article:author" content="姜姜姜姜">
+<meta property="article:tag" content="原理">
+<meta property="article:tag" content="服务端渲染">
+<meta name="twitter:card" content="summary">
+<meta name="twitter:image" content="http://example.com/img/butterfly-icon.png"><script type="application/ld+json">{
+  "@context": "https://schema.org",
+  "@type": "BlogPosting",
+  "headline": "服务端渲染原理",
+  "url": "http://example.com/2023/10/01/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%B8%B2%E6%9F%93%E5%8E%9F%E7%90%86/",
+  "image": "http://example.com/img/butterfly-icon.png",
+  "datePublished": "2023-10-01T04:00:00.000Z",
+  "dateModified": "2025-10-02T07:36:15.631Z",
+  "author": [
+    {
+      "@type": "Person",
+      "name": "姜姜姜姜",
+      "url": "http://example.com"
+    }
+  ]
+}</script><link rel="shortcut icon" href="/img/favicon.png"><link rel="canonical" href="http://example.com/2023/10/01/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%B8%B2%E6%9F%93%E5%8E%9F%E7%90%86/index.html"><link rel="preconnect" href="//cdn.jsdelivr.net"><link rel="preconnect" href="//busuanzi.ibruce.info"><link rel="stylesheet" href="/css/index.css?v=5.5.0"><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@fortawesome/fontawesome-free@7.0.1/css/all.min.css"><script>
+    (() => {
+      
+    const saveToLocal = {
+      set: (key, value, ttl) => {
+        if (!ttl) return
+        const expiry = Date.now() + ttl * 86400000
+        localStorage.setItem(key, JSON.stringify({ value, expiry }))
+      },
+      get: key => {
+        const itemStr = localStorage.getItem(key)
+        if (!itemStr) return undefined
+        const { value, expiry } = JSON.parse(itemStr)
+        if (Date.now() > expiry) {
+          localStorage.removeItem(key)
+          return undefined
+        }
+        return value
+      }
+    }
+
+    window.btf = {
+      saveToLocal,
+      getScript: (url, attr = {}) => new Promise((resolve, reject) => {
+        const script = document.createElement('script')
+        script.src = url
+        script.async = true
+        Object.entries(attr).forEach(([key, val]) => script.setAttribute(key, val))
+        script.onload = script.onreadystatechange = () => {
+          if (!script.readyState || /loaded|complete/.test(script.readyState)) resolve()
+        }
+        script.onerror = reject
+        document.head.appendChild(script)
+      }),
+      getCSS: (url, id) => new Promise((resolve, reject) => {
+        const link = document.createElement('link')
+        link.rel = 'stylesheet'
+        link.href = url
+        if (id) link.id = id
+        link.onload = link.onreadystatechange = () => {
+          if (!link.readyState || /loaded|complete/.test(link.readyState)) resolve()
+        }
+        link.onerror = reject
+        document.head.appendChild(link)
+      }),
+      addGlobalFn: (key, fn, name = false, parent = window) => {
+        if (!true && key.startsWith('pjax')) return
+        const globalFn = parent.globalFn || {}
+        globalFn[key] = globalFn[key] || {}
+        globalFn[key][name || Object.keys(globalFn[key]).length] = fn
+        parent.globalFn = globalFn
+      }
+    }
+  
+      
+      const activateDarkMode = () => {
+        document.documentElement.setAttribute('data-theme', 'dark')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#0d0d0d')
+        }
+      }
+      const activateLightMode = () => {
+        document.documentElement.setAttribute('data-theme', 'light')
+        if (document.querySelector('meta[name="theme-color"]') !== null) {
+          document.querySelector('meta[name="theme-color"]').setAttribute('content', '#ffffff')
+        }
+      }
+
+      btf.activateDarkMode = activateDarkMode
+      btf.activateLightMode = activateLightMode
+
+      const theme = saveToLocal.get('theme')
+    
+          theme === 'dark' ? activateDarkMode() : theme === 'light' ? activateLightMode() : null
+        
+      
+      const asideStatus = saveToLocal.get('aside-status')
+      if (asideStatus !== undefined) {
+        document.documentElement.classList.toggle('hide-aside', asideStatus === 'hide')
+      }
+    
+      
+    const detectApple = () => {
+      if (/iPad|iPhone|iPod|Macintosh/.test(navigator.userAgent)) {
+        document.documentElement.classList.add('apple')
+      }
+    }
+    detectApple()
+  
+    })()
+  </script><script>const GLOBAL_CONFIG = {
+  root: '/',
+  algolia: undefined,
+  localSearch: undefined,
+  translate: undefined,
+  highlight: {"plugin":"highlight.js","highlightCopy":true,"highlightLang":true,"highlightHeightLimit":false,"highlightFullpage":false,"highlightMacStyle":false},
+  copy: {
+    success: '复制成功',
+    error: '复制失败',
+    noSupport: '浏览器不支持'
+  },
+  relativeDate: {
+    homepage: false,
+    post: false
+  },
+  runtime: '',
+  dateSuffix: {
+    just: '刚刚',
+    min: '分钟前',
+    hour: '小时前',
+    day: '天前',
+    month: '个月前'
+  },
+  copyright: undefined,
+  lightbox: 'null',
+  Snackbar: undefined,
+  infinitegrid: {
+    js: 'https://cdn.jsdelivr.net/npm/@egjs/infinitegrid@4.12.0/dist/infinitegrid.min.js',
+    buttonText: '加载更多'
+  },
+  isPhotoFigcaption: false,
+  islazyloadPlugin: false,
+  isAnchor: false,
+  percent: {
+    toc: true,
+    rightside: false,
+  },
+  autoDarkmode: false
+}</script><script id="config-diff">var GLOBAL_CONFIG_SITE = {
+  title: '服务端渲染原理',
+  isHighlightShrink: false,
+  isToc: true,
+  pageType: 'post'
+}</script><link rel="stylesheet" href="/css/modify.css"><meta name="generator" content="Hexo 8.0.0"></head><body><div id="web_bg" style="background-image: url(/img/background.png);"></div><div class="post" id="body-wrap"><header class="post-bg" id="page-header"><nav id="nav"><span id="blog-info"><a class="nav-site-title" href="/"><span class="site-name">姜姜姜姜的博客</span></a><a class="nav-page-title" href="/"><span class="site-name">服务端渲染原理</span><span class="site-name"><i class="fa-solid fa-circle-arrow-left"></i><span>  返回首页</span></span></a></span><div id="menus"></div></nav><div id="post-info"><h1 class="post-title">服务端渲染原理</h1><div id="post-meta"><div class="meta-firstline"><span class="post-meta-date"><i class="far fa-calendar-alt fa-fw post-meta-icon"></i><span class="post-meta-label">发表于</span><time class="post-meta-date-created" datetime="2023-10-01T04:00:00.000Z" title="发表于 2023-10-01 12:00:00">2023-10-01</time><span class="post-meta-separator">|</span><i class="fas fa-history fa-fw post-meta-icon"></i><span class="post-meta-label">更新于</span><time class="post-meta-date-updated" datetime="2025-10-02T07:36:15.631Z" title="更新于 2025-10-02 15:36:15">2025-10-02</time></span></div><div class="meta-secondline"><span class="post-meta-separator">|</span><span class="post-meta-pv-cv" id="" data-flag-title=""><i class="far fa-eye fa-fw post-meta-icon"></i><span class="post-meta-label">浏览量:</span><span id="busuanzi_value_page_pv"><i class="fa-solid fa-spinner fa-spin"></i></span></span></div></div></div></header><main class="layout" id="content-inner"><div id="post"><article class="container post-content" id="article-container"><h1 id="服务器端渲染和客户端渲染效果对比"><a href="#服务器端渲染和客户端渲染效果对比" class="headerlink" title="服务器端渲染和客户端渲染效果对比"></a>服务器端渲染和客户端渲染效果对比</h1><p>为了更好的对比服务器端渲染和客户端渲染，开启低速模拟，来检验SSR对首屏加载速度的作用。</p>
+<p><strong>❗️以下示例均已关闭缓存，开启慢速3G模拟环境</strong>。</p>
+<p><img src="/images/image.png" loading='lazy'></p>
+<p><strong>服务器端渲染结果</strong></p>
+<p>服务器端渲染网络不佳的情况下，仍然能保证进入页面就可以获取首页的文章数据，用户体验较好。</p>
+<p><a href="files/20250820163813_rec_.mp4">20250820163813_rec_.mp4</a></p>
+<p><strong>客户端渲染结果</strong></p>
+<p>客户端渲染网络不佳的情况下，会有长达半分钟的首页白屏，会造成用户体验不佳。</p>
+<p><a href="files/20250820163858_rec_.mp4">20250820163858_rec_.mp4</a></p>
+<p>上面的对比可以得出结论，在网络不佳的情况下，SSR是加载速度优化的重要手段，毕竟现在动辄几兆乃至几十兆的JS文件，在极端情况下可能造成长达数十秒的白屏时间，而SSR就可以通过体积较小的HTML来优化用户体验，让用户先看到一部分结果。</p>
+<p>❓那么为什么客户端渲染会出现长时间的白屏而浏览器渲染不会呢？</p>
+<h1 id="服务器端渲染的历史"><a href="#服务器端渲染的历史" class="headerlink" title="服务器端渲染的历史"></a>服务器端渲染的历史</h1><h2 id="早期服务器端渲染"><a href="#早期服务器端渲染" class="headerlink" title="早期服务器端渲染"></a><strong>早期服务器端渲染</strong></h2><p><img src="/images/image-3.png" loading='lazy'></p>
+<p><strong>早期服务器端渲染流程：</strong></p>
+<ol>
+<li><p>浏览器发起请求，用户访问页面 URL，向服务器端发送请求。</p>
+</li>
+<li><p>服务器端接收到请求后，开始处理页面请求。</p>
+</li>
+<li><p>服务器端查询数据库获取所需数据。</p>
+</li>
+<li><p>服务器端将获取到的数据填入后端模板（如 PHP、ASP、JSP 等），生成 HTML 片段。</p>
+</li>
+<li><p>服务器端将各个 HTML 片段组合成完整的 HTML 页面。</p>
+</li>
+<li><p>完整的 HTML 页面返回浏览器。</p>
+</li>
+<li><p>浏览器接收到 HTML 后直接解析并渲染显示页面</p>
+</li>
+</ol>
+<p><strong>❓为什么现代服务端渲染优于早期服务端渲染？</strong></p>
+<p>早期服务器端渲染每次路由跳转（比如提交表单，切换页面等），都会重新向服务器发起请求，服务端返回新的完整 HTML，浏览器清空原有 DOM，重新解析、渲染，因此整个页面会闪一下（白屏/闪屏）。</p>
+<p>现代服务器端渲染的页面切换是 <strong>前端框架（React/Vue）控制的局部更新</strong>，不需要清空 DOM。例如导航栏，侧边栏等元素一般不会重新刷新。</p>
+<ul>
+<li><p>例如从 <code>/home</code> 切到 <code>/about</code>：</p>
+<ul>
+<li><p>传统 SSR：重新请求 <code>/about.html</code> → DOM 清空重建 → 白屏。</p>
+</li>
+<li><p>现代 SSR：React Router 拦截路由变化 → React 只更新必要的组件 → DOM 不被整体清空。</p>
+</li>
+</ul>
+</li>
+</ul>
+<h2 id="客户端渲染"><a href="#客户端渲染" class="headerlink" title="客户端渲染"></a><strong>客户端渲染</strong></h2><p><img src="/images/image-2.png" loading='lazy'></p>
+<h2 id="客户端渲染流程如下："><a href="#客户端渲染流程如下：" class="headerlink" title="客户端渲染流程如下："></a><strong>客户端渲染流程如下：</strong></h2><ol>
+<li><p>浏览器请求 URL。</p>
+</li>
+<li><p>前端服务器端直接返回一个空的静态 HTML 文件，不需要查询数据库或做模板组装。HTML 文件中加载了渲染页面需要的 JavaScript 脚本和 CSS 样式表。</p>
+</li>
+<li><p>浏览器拿到 HTML 文件后开始加载脚本和样式表，并执行脚本。</p>
+</li>
+<li><p>脚本向后端服务请求 API 获取数据。后端服务器端查询数据库，获取数据并返回给js脚本。</p>
+</li>
+<li><p>获取到数据后，JavaScript 脚本将数据动态渲染到页面中，完成页面显示。</p>
+</li>
+</ol>
+<p><strong>客户端渲染优点</strong></p>
+<ul>
+<li><p>可以向用户快速展示页面的内容，增加用户体验</p>
+</li>
+<li><p>给别人爬虫爬取相应的内容增加一定的困难</p>
+</li>
+</ul>
+<p><strong>客户端渲染缺点</strong></p>
+<ul>
+<li><p>可能需要向服务器端请求多次数据</p>
+</li>
+<li><p>不利于SEO搜索引擎优化，即百度等搜索引擎搜索不到客户端渲染的数据</p>
+</li>
+<li><p>存在白屏</p>
+</li>
+</ul>
+<h2 id="服务器端渲染"><a href="#服务器端渲染" class="headerlink" title="服务器端渲染"></a>服务器端渲染</h2><p><img src="/images/image-1.png" loading='lazy'></p>
+<p><strong>服务器端渲染流程如下：</strong></p>
+<ol>
+<li><p>浏览器请求 URL，向前端服务器端发起请求。</p>
+</li>
+<li><p>前端服务器端根据不同的 URL，向后端服务器端请求数据。</p>
+</li>
+<li><p>前端服务器端获取数据后，生成包含具体数据的 HTML 文本，并返回给浏览器。</p>
+</li>
+<li><p>浏览器接收到 HTML，开始渲染页面内容。</p>
+</li>
+<li><p>浏览器加载并执行 JavaScript 脚本，为页面元素绑定事件，使页面可交互，该过程也被称为水合。</p>
+</li>
+<li><p>当用户在页面中交互（如跳转到下一个页面）时，浏览器执行 JavaScript 脚本并向后端服务器端请求数据。</p>
+</li>
+<li><p>浏览器获取到新数据后，再次执行 JavaScript 动态更新页面，而不是重新加载整个页面。</p>
+</li>
+</ol>
+<h1 id="服务器端渲染的利弊"><a href="#服务器端渲染的利弊" class="headerlink" title="服务器端渲染的利弊"></a>服务器端渲染的利弊</h1><h2 id="SSR-的优点"><a href="#SSR-的优点" class="headerlink" title="SSR 的优点"></a><strong>SSR 的优点</strong></h2><ul>
+<li><p><strong>更快的初始加载</strong>：首屏加载快，服务器端向客户端发送已完全渲染的页面，因此用户可以更快地查看内容。</p>
+</li>
+<li><p><strong>改进的 SEO</strong>：由于内容在 HTML 负载的第一个字节中存在，搜索引擎能够更轻松地抓取和索引内容。</p>
+</li>
+<li><p><strong>更好的低性能设备表现</strong>：由于大部分工作在服务器端上完成，几乎任何低性能的设备都能在短时间内绘制页面。</p>
+</li>
+</ul>
+<h2 id="SSR-的缺点"><a href="#SSR-的缺点" class="headerlink" title="SSR 的缺点"></a><strong>SSR 的缺点</strong></h2><ul>
+<li><p><strong>服务器端压力大</strong>：在 SSR 中，服务器端需要为每个用户请求生成完整的 HTML 页面，当并发请求量较高时，服务器端的 CPU 和内存资源消耗会显著增加，可能导致服务器端响应变慢甚至出现性能瓶颈，影响用户体验。</p>
+</li>
+<li><p><strong>开发维护复杂</strong>：由于需要在服务器端端处理页面渲染逻辑，涉及到服务器端端的技术栈和框架，增加了开发的复杂性。开发人员需要同时掌握前端和后端的知识，并且在出现问题时，调试和排查错误也相对困难，提高了开发和维护成本。</p>
+</li>
+<li><p><strong>首屏加载优化成本高</strong>：虽然 SSR 理论上能提高首屏加载速度，但如果页面中包含大量的动态数据和复杂的交互逻辑，服务器端端生成页面的时间可能会变长，反而影响首屏加载性能。而且为了实现更好的首屏加载体验，可能需要进行更多的优化工作，如代码拆分、缓存策略等，增加了开发的工作量。</p>
+</li>
+<li><p><strong>不利于跨平台</strong>：SSR 通常是基于特定的服务器端端技术和环境进行开发的，在跨平台和跨环境部署时可能会遇到兼容性问题，需要进行额外的适配工作。</p>
+</li>
+</ul>
+<h1 id="❓为什么客户端渲染长时间白屏，而服务器端渲染不会"><a href="#❓为什么客户端渲染长时间白屏，而服务器端渲染不会" class="headerlink" title="❓为什么客户端渲染长时间白屏，而服务器端渲染不会"></a>❓为什么客户端渲染长时间白屏，而服务器端渲染不会</h1><h2 id="客户端渲染会白屏的原因"><a href="#客户端渲染会白屏的原因" class="headerlink" title="客户端渲染会白屏的原因"></a>客户端渲染会白屏的原因</h2><p>初始 HTML 是空壳</p>
+<p>浏览器一开始拿到的 DOM 里面，<code>#root</code> 是空的。浏览器必须先下载bundle.js，解析bundle.js，执行React 的render()才能生成 DOM。如果bundle.js体积大、网络慢、JS 运行耗时，就会导致用户长时间看到白屏。页面不仅要渲染 DOM，还要绑定事件。在 CSR 里，必须等 JS 完全跑完，用户才能交互。</p>
+<h2 id="服务器端渲染不会白屏的原因"><a href="#服务器端渲染不会白屏的原因" class="headerlink" title="服务器端渲染不会白屏的原因"></a>服务器端渲染不会白屏的原因</h2><p>服务端渲染的HTML 一开始就带内容，SSR 返回的 HTML 已经是完整 DOM：</p>
+<p>浏览器解析 HTML 的同时，直接把内容绘制出来 → 用户立刻看到页面。</p>
+<p>JS 异步加载，即使 <code>bundle.js</code> 还没下载完，用户也能先看到“静态页面”。页面交互功能会在水合后补上，但用户不会面对空白屏幕。</p>
+<h1 id="混合渲染实例"><a href="#混合渲染实例" class="headerlink" title="混合渲染实例"></a>混合渲染实例</h1><p>本实例编写了一个博客网站，可以选择首页使用SSR渲染也可以选择首页使用CSR渲染，登陆及新增文章操作操作通过 CSR 完成。</p>
+<p><strong>服务器端渲染泳道图</strong></p>
+<p><img src="/images/whiteboard_exported_image%20(2).png" loading='lazy'></p>
+<p><strong>客户端渲染泳道图</strong></p>
+<p><img src="/images/whiteboard_exported_image%20(3).png" loading='lazy'></p>
+<h2 id="服务器端渲染的实现"><a href="#服务器端渲染的实现" class="headerlink" title="服务器端渲染的实现"></a><strong>服务器端渲染的实现</strong></h2><p><strong>服务器端渲染通常分为两个阶段：</strong></p>
+<ul>
+<li><p><strong>阶段一（服务端渲染阶段）</strong>：在服务端生成 HTML → 提供快速的首屏渲染。</p>
+</li>
+<li><p><strong>阶段二（客户端水合阶段）</strong>：在浏览器加载 JS → 让页面变成可交互应用。</p>
+</li>
+</ul>
+<h3 id="服务器端主要步骤"><a href="#服务器端主要步骤" class="headerlink" title="服务器端主要步骤"></a><strong>服务器端主要步骤</strong></h3><p><strong>脱水实现</strong></p>
+<p><strong>概念</strong>：将组件的<strong>状态（state/props）序列化为 JSON</strong>，随 HTML 一起发送到客户端。</p>
+<p><strong>目的</strong>：</p>
+<ul>
+<li><p>客户端在注水时可以复用状态，不必重新请求数据</p>
+</li>
+<li><p>提升首屏渲染性能</p>
+</li>
+</ul>
+<p><strong>流程</strong>：</p>
+<ol>
+<li><p>服务器端渲染组件 → 生成 HTML</p>
+</li>
+<li><p>获取组件内部状态（如 React state 或 Vue store）</p>
+</li>
+<li><p>序列化状态为 JSON → 嵌入 HTML（通常放在 <code>&lt;script&gt;</code> 标签里）</p>
+</li>
+</ol>
+<p><strong>实现代码</strong></p>
+<p>步骤1：首先数据获取与格式化</p>
+<p>步骤2：React组件渲染</p>
+<p>步骤3：数据序列化和注入</p>
+<p>此步骤会将序列化后的数据直接嵌入到HTML的script标签中</p>
+<h3 id="客户端主要步骤"><a href="#客户端主要步骤" class="headerlink" title="客户端主要步骤"></a>客户端主要步骤</h3><p><strong>注水实现</strong></p>
+<p><strong>概念</strong>：客户端接收 SSR HTML 后，将其<strong>转换为可交互的组件</strong>。</p>
+<p><strong>目的</strong>：</p>
+<ul>
+<li><p>激活事件绑定（如点击、输入）</p>
+</li>
+<li><p>恢复组件状态（从脱水 JSON 中读取）</p>
+</li>
+<li><p>保持与服务器端渲染一致的 UI</p>
+</li>
+</ul>
+<p><strong>流程</strong>：</p>
+<ol>
+<li><p>客户端 JS 解析 HTML</p>
+</li>
+<li><p>读取脱水的 JSON 状态</p>
+</li>
+<li><p>绑定事件监听器和生命周期函数</p>
+</li>
+<li><p>页面变为可交互</p>
+</li>
+</ol>
+<p><strong>实现代码</strong></p>
+<p>步骤1：从服务器端注入的全局变量中恢复数据</p>
+<p>步骤2：获取DOM容器</p>
+<p>步骤3：创建React应用实例</p>
+<p>步骤4：使用hydrateRoot进行水合</p>
+<h3 id="React水合的详细步骤"><a href="#React水合的详细步骤" class="headerlink" title="React水合的详细步骤"></a><strong>React水合的详细步骤</strong></h3><ol>
+<li><p><strong>调用 <code>hydrateRoot()</code></strong></p>
+<ul>
+<li><p><code>hydrateRoot()</code> 初始化 <strong>React 根节点</strong></p>
+</li>
+<li><p>创建一个 <strong>Fiber Root</strong>（Fiber 树的根节点），关联已有 DOM</p>
+</li>
+</ul>
+</li>
+<li><p><strong>构建 Fiber 树</strong></p>
+<ul>
+<li><p>React 根据 JSX 构建虚拟 DOM</p>
+</li>
+<li><p><strong>创建 Fiber 节点</strong>：</p>
+</li>
+<li><p>Fiber 节点和服务器端 HTML DOM 节点一一对应，形成 Fiber 树</p>
+</li>
+</ul>
+</li>
+<li><p><strong>对比已有 DOM（Reconciliation）</strong></p>
+<ul>
+<li><p>React 会把新建的 Fiber 树与现有 DOM 对比</p>
+</li>
+<li><p><strong>复用 DOM</strong>：</p>
+<ul>
+<li><p>节点类型一致 → 复用原 DOM</p>
+</li>
+<li><p>属性/内容不同 → 更新 DOM</p>
+</li>
+<li><p>节点类型不同 → 删除旧 DOM，创建新 DOM</p>
+</li>
+</ul>
+</li>
+<li><p>避免整个页面重新渲染，提高性能</p>
+</li>
+</ul>
+</li>
+<li><p><strong> 绑定事件</strong></p>
+<ul>
+<li><p>React 为复用的 DOM 节点 <strong>挂载事件处理函数</strong></p>
+</li>
+<li><p>例如 <code>onClick</code>, <code>onChange</code> 等</p>
+</li>
+<li><p>原来静态的 HTML 此时变成可交互的 React 元素</p>
+</li>
+</ul>
+</li>
+<li><p><strong>执行生命周期和副作用</strong></p>
+<ul>
+<li><p>类组件：</p>
+<ul>
+<li>调用 <code>componentDidMount</code></li>
+</ul>
+</li>
+<li><p>函数组件：</p>
+<ul>
+<li>执行 <code>useEffect</code> 中的副作用</li>
+</ul>
+</li>
+<li><p>页面状态与 DOM 完全同步</p>
+</li>
+</ul>
+</li>
+<li><p><strong>激活更新机制</strong></p>
+<ul>
+<li><p>Fiber 树启动 <strong>调度机制</strong></p>
+</li>
+<li><p>后续状态更新（setState / useState）都会走 Fiber 的增量渲染</p>
+</li>
+<li><p>页面从静态 HTML 变成真正的 SPA</p>
+</li>
+</ul>
+</li>
+</ol>
+</article><div class="post-copyright"><div class="post-copyright__author"><span class="post-copyright-meta"><i class="fas fa-circle-user fa-fw"></i>文章作者: </span><span class="post-copyright-info"><a href="http://example.com">姜姜姜姜</a></span></div><div class="post-copyright__type"><span class="post-copyright-meta"><i class="fas fa-square-arrow-up-right fa-fw"></i>文章链接: </span><span class="post-copyright-info"><a href="http://example.com/2023/10/01/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%B8%B2%E6%9F%93%E5%8E%9F%E7%90%86/">http://example.com/2023/10/01/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%B8%B2%E6%9F%93%E5%8E%9F%E7%90%86/</a></span></div><div class="post-copyright__notice"><span class="post-copyright-meta"><i class="fas fa-circle-exclamation fa-fw"></i>版权声明: </span><span class="post-copyright-info">本博客所有文章除特别声明外，均采用 <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank">CC BY-NC-SA 4.0</a> 许可协议。转载请注明来源 <a href="http://example.com" target="_blank">姜姜姜姜的博客</a>！</span></div></div><div class="tag_share"><div class="post-meta__tag-list"><a class="post-meta__tags" href="/tags/%E5%8E%9F%E7%90%86/">原理</a><a class="post-meta__tags" href="/tags/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%B8%B2%E6%9F%93/">服务端渲染</a></div><div class="post-share"><div class="social-share" data-image="/img/butterfly-icon.png" data-sites="facebook,twitter,wechat,weibo,qq"></div><link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/css/share.min.css" media="print" onload="this.media='all'"><script src="https://cdn.jsdelivr.net/npm/butterfly-extsrc@1.1.6/sharejs/dist/js/social-share.min.js" defer=""></script></div></div><nav class="pagination-post" id="pagination"><a class="pagination-related" href="/2023/10/01/%E5%85%A8%E5%B1%80%E7%8A%B6%E6%80%81%E7%AE%A1%E7%90%86%E5%99%A8/" title="全局状态管理器"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info"><div class="info-1"><div class="info-item-1">上一篇</div><div class="info-item-2">全局状态管理器</div></div><div class="info-2"><div class="info-item-1">1. Context API1.1 核心概念通过Provider + useContext实现全局状态管理  useContext：用来在组件树中共享数据，避免多层 props 传递。  useReducer：用来管理复杂的状态逻辑（类似 Redux 的 reducer 思路）。   组合起来，你就能实现一个 小型 Redux，但更轻量，代码量也少。是一个局部可控的状态中心 Context（上下文对象） 作用：存储你希望在组件树中共享的状态或数据。 特点：  defaultValue 是当组件树上层没有 Provider 时使用的默认值。  Context 本身只是一个容器，不管理状态的更新。   Provider（提供者） 作用：将状态传递给子孙组件。 特点：  value 是共享的数据或状态。  Provider 可以嵌套，每个 Provider 都会覆盖上层 Provider 的值。   Consumer（消费者） 作用：在组件中获取 Context 的值。 特点：  函数子组件接收当前 Context 的值。  现代 React 更常用 useContext Hook 替...</div></div></div></a><a class="pagination-related" href="/2023/10/01/React%E6%B8%B2%E6%9F%93%E5%85%A8%E8%BF%87%E7%A8%8B/" title="React渲染全过程"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-right"><div class="info-1"><div class="info-item-1">下一篇</div><div class="info-item-2">React渲染全过程</div></div><div class="info-2"><div class="info-item-1">1. 前言本专题的研究缘起于能源计算器中的性能问题。在一个大组件中，如果包含多个频繁更新的小组件，每次状态变化都会触发整个组件树的重新渲染，导致页面出现卡顿。为解决这一问题，需要使用 React.memo、useMemo 和 useCallback 等性能优化手段。它们能够利用 React 渲染机制，通过避免不必要的重新计算和组件更新，减少 Fiber 树的遍历和真实 DOM 的操作，从而提升性能。因此，本专题将深入探究 React 的渲染原理，分析这些优化手段如何在内部机制中发挥作用，以理解性能优化的本质。 2. 基础知识2.1 浏览器渲染流程1、DNS解析：浏览器将接收到的域名转换为IP地址找到服务器的位置。 2、建立TCP连接：浏览器与服务器建立TCP连接用于传输数据。 3、发起HTTP请求：浏览器发送HTTP请求到服务器。 4、服务器响应请求并返回数据：服务器处理请求返回请求的HTML、CSS、JS等数据。 5、浏览器解析接收到的数据：浏览器开始解析接收到的HTML代码，并请求HTML中引用的资源文件。 6、构建DOM树：解析HTML代码构建DOM树。这一步的DOM树由R...</div></div></div></a></nav><div class="relatedPosts"><div class="headline"><i class="fas fa-thumbs-up fa-fw"></i><span>相关推荐</span></div><div class="relatedPosts-list"><a class="pagination-related" href="/2023/10/01/React%E6%B8%B2%E6%9F%93%E5%85%A8%E8%BF%87%E7%A8%8B/" title="React渲染全过程"><div class="cover" style="background: var(--default-bg-color)"></div><div class="info text-center"><div class="info-1"><div class="info-item-1"><i class="far fa-calendar-alt fa-fw"></i> 2023-10-01</div><div class="info-item-2">React渲染全过程</div></div><div class="info-2"><div class="info-item-1">1. 前言本专题的研究缘起于能源计算器中的性能问题。在一个大组件中，如果包含多个频繁更新的小组件，每次状态变化都会触发整个组件树的重新渲染，导致页面出现卡顿。为解决这一问题，需要使用 React.memo、useMemo 和 useCallback 等性能优化手段。它们能够利用 React 渲染机制，通过避免不必要的重新计算和组件更新，减少 Fiber 树的遍历和真实 DOM 的操作，从而提升性能。因此，本专题将深入探究 React 的渲染原理，分析这些优化手段如何在内部机制中发挥作用，以理解性能优化的本质。 2. 基础知识2.1 浏览器渲染流程1、DNS解析：浏览器将接收到的域名转换为IP地址找到服务器的位置。 2、建立TCP连接：浏览器与服务器建立TCP连接用于传输数据。 3、发起HTTP请求：浏览器发送HTTP请求到服务器。 4、服务器响应请求并返回数据：服务器处理请求返回请求的HTML、CSS、JS等数据。 5、浏览器解析接收到的数据：浏览器开始解析接收到的HTML代码，并请求HTML中引用的资源文件。 6、构建DOM树：解析HTML代码构建DOM树。这一步的DOM树由R...</div></div></div></a></div></div></div><div class="aside-content" id="aside-content"><div class="card-widget card-info text-center"><div class="avatar-img"><img src="/img/butterfly-icon.png" onerror="this.onerror=null;this.src='/img/friend_404.gif'" alt="avatar" loading='lazy'></div><div class="author-info-name">姜姜姜姜</div><div class="author-info-description">选择有时候比努力更重要</div><div class="site-data"><a href="/archives/"><div class="headline">文章</div><div class="length-num">5</div></a><a href="/tags/"><div class="headline">标签</div><div class="length-num">6</div></a><a href="/categories/"><div class="headline">分类</div><div class="length-num">0</div></a></div><a id="card-info-btn" target="_blank" rel="noopener" href="https://github.com/jiannghx"><i class="fab fa-github"></i><span>Follow Me</span></a></div><div class="card-widget card-announcement"><div class="item-headline"><i class="fas fa-bullhorn fa-shake"></i><span>公告</span></div><div class="announcement_content">This is my Blog</div></div><div class="sticky_layout"><div class="card-widget" id="card-toc"><div class="item-headline"><i class="fas fa-stream"></i><span>目录</span><span class="toc-percentage"></span></div><div class="toc-content"><ol class="toc"><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%9C%8D%E5%8A%A1%E5%99%A8%E7%AB%AF%E6%B8%B2%E6%9F%93%E5%92%8C%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%B8%B2%E6%9F%93%E6%95%88%E6%9E%9C%E5%AF%B9%E6%AF%94"><span class="toc-number">1.</span> <span class="toc-text">服务器端渲染和客户端渲染效果对比</span></a></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%9C%8D%E5%8A%A1%E5%99%A8%E7%AB%AF%E6%B8%B2%E6%9F%93%E7%9A%84%E5%8E%86%E5%8F%B2"><span class="toc-number">2.</span> <span class="toc-text">服务器端渲染的历史</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%97%A9%E6%9C%9F%E6%9C%8D%E5%8A%A1%E5%99%A8%E7%AB%AF%E6%B8%B2%E6%9F%93"><span class="toc-number">2.1.</span> <span class="toc-text">早期服务器端渲染</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%B8%B2%E6%9F%93"><span class="toc-number">2.2.</span> <span class="toc-text">客户端渲染</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%B8%B2%E6%9F%93%E6%B5%81%E7%A8%8B%E5%A6%82%E4%B8%8B%EF%BC%9A"><span class="toc-number">2.3.</span> <span class="toc-text">客户端渲染流程如下：</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%9C%8D%E5%8A%A1%E5%99%A8%E7%AB%AF%E6%B8%B2%E6%9F%93"><span class="toc-number">2.4.</span> <span class="toc-text">服务器端渲染</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%9C%8D%E5%8A%A1%E5%99%A8%E7%AB%AF%E6%B8%B2%E6%9F%93%E7%9A%84%E5%88%A9%E5%BC%8A"><span class="toc-number">3.</span> <span class="toc-text">服务器端渲染的利弊</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#SSR-%E7%9A%84%E4%BC%98%E7%82%B9"><span class="toc-number">3.1.</span> <span class="toc-text">SSR 的优点</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#SSR-%E7%9A%84%E7%BC%BA%E7%82%B9"><span class="toc-number">3.2.</span> <span class="toc-text">SSR 的缺点</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E2%9D%93%E4%B8%BA%E4%BB%80%E4%B9%88%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%B8%B2%E6%9F%93%E9%95%BF%E6%97%B6%E9%97%B4%E7%99%BD%E5%B1%8F%EF%BC%8C%E8%80%8C%E6%9C%8D%E5%8A%A1%E5%99%A8%E7%AB%AF%E6%B8%B2%E6%9F%93%E4%B8%8D%E4%BC%9A"><span class="toc-number">4.</span> <span class="toc-text">❓为什么客户端渲染长时间白屏，而服务器端渲染不会</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E5%AE%A2%E6%88%B7%E7%AB%AF%E6%B8%B2%E6%9F%93%E4%BC%9A%E7%99%BD%E5%B1%8F%E7%9A%84%E5%8E%9F%E5%9B%A0"><span class="toc-number">4.1.</span> <span class="toc-text">客户端渲染会白屏的原因</span></a></li><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%9C%8D%E5%8A%A1%E5%99%A8%E7%AB%AF%E6%B8%B2%E6%9F%93%E4%B8%8D%E4%BC%9A%E7%99%BD%E5%B1%8F%E7%9A%84%E5%8E%9F%E5%9B%A0"><span class="toc-number">4.2.</span> <span class="toc-text">服务器端渲染不会白屏的原因</span></a></li></ol></li><li class="toc-item toc-level-1"><a class="toc-link" href="#%E6%B7%B7%E5%90%88%E6%B8%B2%E6%9F%93%E5%AE%9E%E4%BE%8B"><span class="toc-number">5.</span> <span class="toc-text">混合渲染实例</span></a><ol class="toc-child"><li class="toc-item toc-level-2"><a class="toc-link" href="#%E6%9C%8D%E5%8A%A1%E5%99%A8%E7%AB%AF%E6%B8%B2%E6%9F%93%E7%9A%84%E5%AE%9E%E7%8E%B0"><span class="toc-number">5.1.</span> <span class="toc-text">服务器端渲染的实现</span></a><ol class="toc-child"><li class="toc-item toc-level-3"><a class="toc-link" href="#%E6%9C%8D%E5%8A%A1%E5%99%A8%E7%AB%AF%E4%B8%BB%E8%A6%81%E6%AD%A5%E9%AA%A4"><span class="toc-number">5.1.1.</span> <span class="toc-text">服务器端主要步骤</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#%E5%AE%A2%E6%88%B7%E7%AB%AF%E4%B8%BB%E8%A6%81%E6%AD%A5%E9%AA%A4"><span class="toc-number">5.1.2.</span> <span class="toc-text">客户端主要步骤</span></a></li><li class="toc-item toc-level-3"><a class="toc-link" href="#React%E6%B0%B4%E5%90%88%E7%9A%84%E8%AF%A6%E7%BB%86%E6%AD%A5%E9%AA%A4"><span class="toc-number">5.1.3.</span> <span class="toc-text">React水合的详细步骤</span></a></li></ol></li></ol></li></ol></div></div><div class="card-widget card-recent-post"><div class="item-headline"><i class="fas fa-history"></i><span>最新文章</span></div><div class="aside-list"><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2025/10/01/hello-world/" title="Hello World">Hello World</a><time datetime="2025-10-01T14:46:45.262Z" title="发表于 2025-10-01 22:46:45">2025-10-01</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2023/10/01/git%E6%93%8D%E4%BD%9C%E6%8C%87%E5%8D%97/" title="Git 是什么">Git 是什么</a><time datetime="2023-10-01T04:00:00.000Z" title="发表于 2023-10-01 12:00:00">2023-10-01</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2023/10/01/React%E6%B8%B2%E6%9F%93%E5%85%A8%E8%BF%87%E7%A8%8B/" title="React渲染全过程">React渲染全过程</a><time datetime="2023-10-01T04:00:00.000Z" title="发表于 2023-10-01 12:00:00">2023-10-01</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2023/10/01/%E6%9C%8D%E5%8A%A1%E7%AB%AF%E6%B8%B2%E6%9F%93%E5%8E%9F%E7%90%86/" title="服务端渲染原理">服务端渲染原理</a><time datetime="2023-10-01T04:00:00.000Z" title="发表于 2023-10-01 12:00:00">2023-10-01</time></div></div><div class="aside-list-item no-cover"><div class="content"><a class="title" href="/2023/10/01/%E5%85%A8%E5%B1%80%E7%8A%B6%E6%80%81%E7%AE%A1%E7%90%86%E5%99%A8/" title="全局状态管理器">全局状态管理器</a><time datetime="2023-10-01T04:00:00.000Z" title="发表于 2023-10-01 12:00:00">2023-10-01</time></div></div></div></div></div></div></main><footer id="footer" style="background: transparent;"><div class="footer-other"><div class="footer-copyright"><span class="copyright">©&nbsp;2025 By 姜姜姜姜</span><span class="framework-info"><span>框架 </span><a target="_blank" rel="noopener" href="https://hexo.io">Hexo 8.0.0</a><span class="footer-separator">|</span><span>主题 </span><a target="_blank" rel="noopener" href="https://github.com/jerryc127/hexo-theme-butterfly">Butterfly 5.5.0</a></span></div></div></footer></div><div id="rightside"><div id="rightside-config-hide"><button id="readmode" type="button" title="阅读模式"><i class="fas fa-book-open"></i></button><button id="darkmode" type="button" title="日间和夜间模式切换"><i class="fas fa-adjust"></i></button><button id="hide-aside-btn" type="button" title="单栏和双栏切换"><i class="fas fa-arrows-alt-h"></i></button></div><div id="rightside-config-show"><button id="rightside-config" type="button" title="设置"><i class="fas fa-cog fa-spin"></i></button><button class="close" id="mobile-toc-button" type="button" title="目录"><i class="fas fa-list-ul"></i></button><button id="go-up" type="button" title="回到顶部"><span class="scroll-percent"></span><i class="fas fa-arrow-up"></i></button></div></div><div><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.5.0/source/js/utils.min.js"></script><script src="https://cdn.jsdelivr.net/npm/hexo-theme-butterfly@5.5.0/source/js/main.min.js"></script><script src="https://cdn.jsdelivr.net/npm/instant.page@5.2.0/instantpage.min.js" type="module"></script><div class="js-pjax"></div><script async="" src="/js/diytitle.js"></script><script src="https://cdn.jsdelivr.net/npm/pjax@0.2.8/pjax.min.js"></script><script>(() => {
+  const pjaxSelectors = ["head > title","#config-diff","#body-wrap","#rightside-config-hide","#rightside-config-show",".js-pjax"]
+
+  window.pjax = new Pjax({
+    elements: 'a:not([target="_blank"])',
+    selectors: pjaxSelectors,
+    cacheBust: false,
+    analytics: false,
+    scrollRestoration: false
+  })
+
+  const triggerPjaxFn = (val) => {
+    if (!val) return
+    Object.values(val).forEach(fn => {
+      try {
+        fn()
+      } catch (err) {
+        console.debug('Pjax callback failed:', err)
+      }
+    })
+  }
+
+  document.addEventListener('pjax:send', () => {
+    // removeEventListener
+    btf.removeGlobalFnEvent('pjaxSendOnce')
+    btf.removeGlobalFnEvent('themeChange')
+
+    // reset readmode
+    const $bodyClassList = document.body.classList
+    if ($bodyClassList.contains('read-mode')) $bodyClassList.remove('read-mode')
+
+    triggerPjaxFn(window.globalFn.pjaxSend)
+  })
+
+  document.addEventListener('pjax:complete', () => {
+    btf.removeGlobalFnEvent('pjaxCompleteOnce')
+    document.querySelectorAll('script[data-pjax]').forEach(item => {
+      const newScript = document.createElement('script')
+      const content = item.text || item.textContent || item.innerHTML || ""
+      Array.from(item.attributes).forEach(attr => newScript.setAttribute(attr.name, attr.value))
+      newScript.appendChild(document.createTextNode(content))
+      item.parentNode.replaceChild(newScript, item)
+    })
+
+    triggerPjaxFn(window.globalFn.pjaxComplete)
+  })
+
+  document.addEventListener('pjax:error', e => {
+    if (e.request.status === 404) {
+      const usePjax = true
+      false
+        ? (usePjax ? pjax.loadUrl('/404.html') : window.location.href = '/404.html')
+        : window.location.href = e.request.responseURL
+    }
+  })
+})()</script><script async="" data-pjax="" src="//busuanzi.ibruce.info/busuanzi/2.3/busuanzi.pure.mini.js"></script></div></body></html>
